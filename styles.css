@@ -394,6 +394,10 @@ body {
   border-color: #f87171;
 }
 
+.sheet-icon-btn.muted {
+  opacity: 0.4;
+}
+
 .expand-row {
   display: flex;
   flex-direction: column;

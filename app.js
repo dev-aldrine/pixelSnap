@@ -106,8 +106,17 @@
   const peMirrorX = document.getElementById('peMirrorX');
   const peColorPicker = document.getElementById('peColorPicker');
   const peColorHex = document.getElementById('peColorHex');
+  const peBrushOpacity = document.getElementById('peBrushOpacity');
+  const peBrushOpacityVal = document.getElementById('peBrushOpacityVal');
   const peClearBtn = document.getElementById('peClearBtn');
   const pePalette = document.getElementById('pePalette');
+
+  // Layers DOM
+  const peAddLayerBtn = document.getElementById('peAddLayerBtn');
+  const peMergeLayerBtn = document.getElementById('peMergeLayerBtn');
+  const peLayerList = document.getElementById('peLayerList');
+  const peLayerOpacity = document.getElementById('peLayerOpacity');
+  const peLayerOpacityVal = document.getElementById('peLayerOpacityVal');
   const peExportTrueBtn = document.getElementById('peExportTrueBtn');
   const peUpscaleFactor = document.getElementById('peUpscaleFactor');
   const peExportUpscaledBtn = document.getElementById('peExportUpscaledBtn');
@@ -1235,14 +1244,150 @@
   let peInitialized = false;
   let activeMode = 'converter'; // 'converter' | 'editor'
 
-  // Multi-sheet state
+  // Multi-sheet & Layer state
+  const peCompositeCanvas = document.createElement('canvas');
+  const peCompositeCtx = peCompositeCanvas.getContext('2d', { willReadFrequently: true });
   let peSheets = [];
   let peActiveSheetId = null;
   let peSheetCounter = 1;
+  let peLayerCounter = 1;
   let peLinkGroupCounter = 1;
+  let peLayers = []; // [{ id, name, visible, opacity (0..1), data: Uint8ClampedArray }]
+  let peActiveLayerId = null;
+  let peStrokePainted = new Set();
   let peRegions = []; // [{ x, y, w, h, sourceSheetId, rot, flipH, flipV }]
   let peSelectedRegionIdx = -1;
   let pendingStitchSource = null; // { canvas, name }
+
+  function syncActiveLayerFromBuffer() {
+    if (!peActiveLayerId || !peImageData) return;
+    const layer = peLayers.find((l) => l.id === peActiveLayerId);
+    if (layer) {
+      layer.data = new Uint8ClampedArray(peImageData.data);
+    }
+  }
+
+  function buildCompositeCanvas(layers, w, h) {
+    const out = document.createElement('canvas');
+    out.width = w;
+    out.height = h;
+    const ctx = out.getContext('2d', { willReadFrequently: true });
+    ctx.imageSmoothingEnabled = false;
+    const tmp = document.createElement('canvas');
+    tmp.width = w;
+    tmp.height = h;
+    const tCtx = tmp.getContext('2d');
+    for (const layer of layers) {
+      if (!layer.visible || layer.opacity <= 0) continue;
+      const imgData = tCtx.createImageData(w, h);
+      imgData.data.set(layer.data);
+      tCtx.putImageData(imgData, 0, 0);
+      ctx.save();
+      ctx.globalAlpha = layer.opacity;
+      ctx.drawImage(tmp, 0, 0);
+      ctx.restore();
+    }
+    return out;
+  }
+
+  function updatePeComposite() {
+    syncActiveLayerFromBuffer();
+    peCompositeCanvas.width = peWidth;
+    peCompositeCanvas.height = peHeight;
+    peCompositeCtx.clearRect(0, 0, peWidth, peHeight);
+    if (!peLayers.length) return;
+    const comp = buildCompositeCanvas(peLayers, peWidth, peHeight);
+    peCompositeCtx.drawImage(comp, 0, 0);
+  }
+
+  function renderLayerList() {
+    peLayerList.innerHTML = '';
+    const activeLayer = peLayers.find((l) => l.id === peActiveLayerId);
+    if (activeLayer) {
+      const pct = Math.round(activeLayer.opacity * 100);
+      peLayerOpacity.value = pct;
+      peLayerOpacityVal.textContent = `${pct}%`;
+    }
+    peMergeLayerBtn.disabled = peLayers.length <= 1;
+
+    // Display top layer first (reverse order)
+    for (let i = peLayers.length - 1; i >= 0; i--) {
+      const layer = peLayers[i];
+      const item = document.createElement('div');
+      item.className = `sheet-item${layer.id === peActiveLayerId ? ' active' : ''}`;
+      item.setAttribute('role', 'listitem');
+
+      const info = document.createElement('div');
+      info.className = 'sheet-item-info';
+      const nameEl = document.createElement('span');
+      nameEl.className = 'sheet-item-name';
+      nameEl.textContent = layer.name;
+      const metaEl = document.createElement('span');
+      metaEl.className = 'sheet-item-dims';
+      metaEl.textContent = `${Math.round(layer.opacity * 100)}%${layer.visible ? '' : ' (hidden)'}`;
+      info.appendChild(nameEl);
+      info.appendChild(metaEl);
+
+      const actions = document.createElement('div');
+      actions.className = 'sheet-item-actions';
+
+      const visBtn = document.createElement('button');
+      visBtn.type = 'button';
+      visBtn.className = `sheet-icon-btn${layer.visible ? '' : ' muted'}`;
+      visBtn.title = layer.visible ? 'Hide layer' : 'Show layer';
+      visBtn.textContent = '👁';
+      visBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        layer.visible = !layer.visible;
+        saveActiveSheetState();
+        renderPixelEditor();
+        renderLayerList();
+      });
+
+      const delBtn = document.createElement('button');
+      delBtn.type = 'button';
+      delBtn.className = 'sheet-icon-btn danger';
+      delBtn.title = 'Delete layer';
+      delBtn.textContent = '✕';
+      delBtn.disabled = peLayers.length <= 1;
+      delBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (peLayers.length <= 1) return;
+        const idx = peLayers.findIndex((l) => l.id === layer.id);
+        peLayers.splice(idx, 1);
+        if (peActiveLayerId === layer.id) {
+          activateLayer(peLayers[Math.max(0, idx - 1)].id);
+        } else {
+          pushPeHistory();
+          renderPixelEditor();
+          renderLayerList();
+        }
+      });
+
+      actions.appendChild(visBtn);
+      actions.appendChild(delBtn);
+      item.appendChild(info);
+      item.appendChild(actions);
+
+      item.addEventListener('click', () => activateLayer(layer.id));
+      peLayerList.appendChild(item);
+    }
+  }
+
+  function activateLayer(layerId) {
+    commitSelection(true);
+    syncActiveLayerFromBuffer();
+    const layer = peLayers.find((l) => l.id === layerId);
+    if (!layer) return;
+    peActiveLayerId = layer.id;
+    peBuffer.width = peWidth;
+    peBuffer.height = peHeight;
+    peImageData = peBufCtx.createImageData(peWidth, peHeight);
+    peImageData.data.set(layer.data);
+    peBufCtx.putImageData(peImageData, 0, 0);
+    renderPixelEditor();
+    renderLayerList();
+  }
 
   // Selection / Warp / Clipboard state
   let peSel = null; // { x, y, w, h, floatCanvas: HTMLCanvasElement | null }
@@ -1639,7 +1784,10 @@
     if (!peActiveSheetId || !peImageData) return;
     const sheet = peSheets.find((s) => s.id === peActiveSheetId);
     if (!sheet) return;
-    const syncedData = new Uint8ClampedArray(peImageData.data);
+    syncActiveLayerFromBuffer();
+    updatePeComposite();
+    const syncedData = new Uint8ClampedArray(peCompositeCtx.getImageData(0, 0, peWidth, peHeight).data);
+    const syncedLayers = peLayers.map((l) => ({ ...l, data: new Uint8ClampedArray(l.data) }));
     const syncedRegions = peRegions.map((r) => ({ ...r }));
     const targets = sheet.linkGroupId
       ? peSheets.filter((s) => s.linkGroupId === sheet.linkGroupId)
@@ -1687,6 +1835,8 @@
       t.width = peWidth;
       t.height = peHeight;
       t.data = new Uint8ClampedArray(syncedData);
+      t.layers = syncedLayers.map((l) => ({ ...l, data: new Uint8ClampedArray(l.data) }));
+      t.activeLayerId = peActiveLayerId;
       t.regions = syncedRegions.map((r) => ({ ...r }));
       t.history = peHistory;
       t.historyIdx = peHistoryIdx;
@@ -1721,10 +1871,23 @@
     peWidth = sheet.width;
     peHeight = sheet.height;
     peRegions = sheet.regions ? sheet.regions.map((r) => ({ ...r })) : [{ x: 0, y: 0, w: peWidth, h: peHeight }];
+
+    if (Array.isArray(sheet.layers) && sheet.layers.length > 0) {
+      peLayers = sheet.layers.map((l) => ({ ...l, data: new Uint8ClampedArray(l.data) }));
+      peActiveLayerId = peLayers.some((l) => l.id === sheet.activeLayerId)
+        ? sheet.activeLayerId
+        : peLayers[peLayers.length - 1].id;
+    } else {
+      const lid = `layer-${Date.now()}-${peLayerCounter++}`;
+      peLayers = [{ id: lid, name: 'Layer 1', visible: true, opacity: 1, data: new Uint8ClampedArray(sheet.data) }];
+      peActiveLayerId = lid;
+    }
+
+    const activeLayer = peLayers.find((l) => l.id === peActiveLayerId) || peLayers[0];
     peBuffer.width = peWidth;
     peBuffer.height = peHeight;
     peImageData = peBufCtx.createImageData(peWidth, peHeight);
-    peImageData.data.set(sheet.data);
+    peImageData.data.set(activeLayer.data);
     peBufCtx.putImageData(peImageData, 0, 0);
     peHistory = sheet.history;
     peHistoryIdx = sheet.historyIdx;
@@ -1733,6 +1896,7 @@
     renderPixelEditor();
     refreshPePalette();
     renderSheetList();
+    renderLayerList();
   }
 
   function createSheetFromCanvas(srcCanvas, name) {
@@ -2240,7 +2404,8 @@
       peCtx.restore();
     }
 
-    peCtx.drawImage(peBuffer, 0, 0, peCanvas.width, peCanvas.height);
+    updatePeComposite();
+    peCtx.drawImage(peCompositeCanvas, 0, 0, peCanvas.width, peCanvas.height);
 
     // Draw floating selection (if lifted/warped/pasted)
     if (peSel && peSel.floatCanvas) {
@@ -2291,6 +2456,7 @@
         peShapeFilled.checked
       );
       peCtx.save();
+      peCtx.globalAlpha = (parseInt(peBrushOpacity.value, 10) || 100) / 100;
       peCtx.fillStyle = peColorPicker.value;
       for (const [px, py] of pts) {
         if (px >= 0 && px < peWidth && py >= 0 && py < peHeight) {
@@ -2512,16 +2678,31 @@
     });
   }
 
-  function setPixel(x, y, r, g, b, a) {
+  function setPixel(x, y, r, g, b, a, blend = false) {
     if (x < 0 || x >= peWidth || y < 0 || y >= peHeight) return;
     const idx = (y * peWidth + x) * 4;
-    peImageData.data[idx] = r;
-    peImageData.data[idx + 1] = g;
-    peImageData.data[idx + 2] = b;
-    peImageData.data[idx + 3] = a;
+    if (!blend || a === 0 || a === 255) {
+      peImageData.data[idx] = r;
+      peImageData.data[idx + 1] = g;
+      peImageData.data[idx + 2] = b;
+      peImageData.data[idx + 3] = a;
+      return;
+    }
+    // Porter-Duff source-over alpha blending for smooth color glazing
+    const sa = a / 255;
+    const da = peImageData.data[idx + 3] / 255;
+    const outA = sa + da * (1 - sa);
+    if (outA <= 0) {
+      peImageData.data[idx + 3] = 0;
+      return;
+    }
+    peImageData.data[idx] = Math.round((r * sa + peImageData.data[idx] * da * (1 - sa)) / outA);
+    peImageData.data[idx + 1] = Math.round((g * sa + peImageData.data[idx + 1] * da * (1 - sa)) / outA);
+    peImageData.data[idx + 2] = Math.round((b * sa + peImageData.data[idx + 2] * da * (1 - sa)) / outA);
+    peImageData.data[idx + 3] = Math.round(outA * 255);
   }
 
-  function paintLine(x0, y0, x1, y1, r, g, b, a) {
+  function paintLine(x0, y0, x1, y1, r, g, b, a, blend = false) {
     let dx = Math.abs(x1 - x0);
     let dy = Math.abs(y1 - y0);
     const sx = x0 < x1 ? 1 : -1;
@@ -2529,8 +2710,19 @@
     let err = dx - dy;
 
     while (true) {
-      setPixel(x0, y0, r, g, b, a);
-      if (peMirrorX.checked) setPixel(peWidth - 1 - x0, y0, r, g, b, a);
+      const key = `${x0},${y0}`;
+      if (!blend || !peStrokePainted.has(key)) {
+        setPixel(x0, y0, r, g, b, a, blend);
+        if (blend) peStrokePainted.add(key);
+      }
+      if (peMirrorX.checked) {
+        const mx = peWidth - 1 - x0;
+        const mKey = `${mx},${y0}`;
+        if (!blend || !peStrokePainted.has(mKey)) {
+          setPixel(mx, y0, r, g, b, a, blend);
+          if (blend) peStrokePainted.add(mKey);
+        }
+      }
       if (x0 === x1 && y0 === y1) break;
       const e2 = 2 * err;
       if (e2 > -dy) { err -= dy; x0 += sx; }
@@ -2614,11 +2806,14 @@
     }
 
     const [r, g, b] = isErase ? [0, 0, 0] : hexToRgb(peColorPicker.value);
-    const a = isErase ? 0 : 255;
+    const brushAlpha = Math.round(((parseInt(peBrushOpacity.value, 10) || 100) / 100) * 255);
+    const a = isErase ? 0 : brushAlpha;
+    const blend = !isErase && brushAlpha < 255;
+    if (isStart) peStrokePainted.clear();
     if (isStart || peLastX < 0) {
-      paintLine(x, y, x, y, r, g, b, a);
+      paintLine(x, y, x, y, r, g, b, a, blend);
     } else {
-      paintLine(peLastX, peLastY, x, y, r, g, b, a);
+      paintLine(peLastX, peLastY, x, y, r, g, b, a, blend);
     }
     peLastX = x;
     peLastY = y;
@@ -2930,9 +3125,11 @@
         peShapeFilled.checked
       );
       const [r, g, b] = hexToRgb(peColorPicker.value);
+      const brushAlpha = Math.round(((parseInt(peBrushOpacity.value, 10) || 100) / 100) * 255);
+      const blend = brushAlpha < 255;
       for (const [px, py] of pts) {
-        setPixel(px, py, r, g, b, 255);
-        if (peMirrorX.checked) setPixel(peWidth - 1 - px, py, r, g, b, 255);
+        setPixel(px, py, r, g, b, brushAlpha, blend);
+        if (peMirrorX.checked) setPixel(peWidth - 1 - px, py, r, g, b, brushAlpha, blend);
       }
       peShapeDrag = null;
       peBufCtx.putImageData(peImageData, 0, 0);
@@ -2986,6 +3183,60 @@
     peColorHex.textContent = peColorPicker.value.toUpperCase();
   });
 
+  peBrushOpacity.addEventListener('input', () => {
+    peBrushOpacityVal.textContent = `${peBrushOpacity.value}%`;
+  });
+
+  // Layer controls
+  peAddLayerBtn.addEventListener('click', () => {
+    if (!peInitialized) return;
+    commitSelection(true);
+    syncActiveLayerFromBuffer();
+    const id = `layer-${Date.now()}-${peLayerCounter++}`;
+    peLayers.push({
+      id,
+      name: `Layer ${peLayers.length + 1}`,
+      visible: true,
+      opacity: 1,
+      data: new Uint8ClampedArray(peWidth * peHeight * 4),
+    });
+    activateLayer(id);
+    saveActiveSheetState();
+    showToast(`Added Layer ${peLayers.length}`);
+  });
+
+  peMergeLayerBtn.addEventListener('click', () => {
+    if (!peInitialized || peLayers.length <= 1) return;
+    commitSelection(true);
+    syncActiveLayerFromBuffer();
+    const idx = peLayers.findIndex((l) => l.id === peActiveLayerId);
+    if (idx <= 0) {
+      showToast('Select a layer above the bottom layer to merge down.');
+      return;
+    }
+    const lower = peLayers[idx - 1];
+    const upper = peLayers[idx];
+    const mergedCanvas = buildCompositeCanvas([lower, upper], peWidth, peHeight);
+    const mergedData = mergedCanvas.getContext('2d').getImageData(0, 0, peWidth, peHeight).data;
+    lower.data = new Uint8ClampedArray(mergedData);
+    lower.opacity = 1;
+    lower.visible = true;
+    peLayers.splice(idx, 1);
+    activateLayer(lower.id);
+    pushPeHistory();
+    showToast(`Merged "${upper.name}" into "${lower.name}"`);
+  });
+
+  peLayerOpacity.addEventListener('input', () => {
+    peLayerOpacityVal.textContent = `${peLayerOpacity.value}%`;
+    const layer = peLayers.find((l) => l.id === peActiveLayerId);
+    if (!layer) return;
+    layer.opacity = (parseInt(peLayerOpacity.value, 10) || 0) / 100;
+    saveActiveSheetState();
+    renderPixelEditor();
+    renderLayerList();
+  });
+
   peGridToggle.addEventListener('change', renderPixelEditor);
   peSheetTintToggle.addEventListener('change', renderPixelEditor);
   peSheetEdgesToggle.addEventListener('change', renderPixelEditor);
@@ -3025,24 +3276,26 @@
     });
   });
 
-  // Pixel Editor Export
+  // Pixel Editor Export (flattened visible layers)
   peExportTrueBtn.addEventListener('click', () => {
     if (!peInitialized) return;
     commitSelection(false);
-    downloadCanvas(peBuffer, `${sourceFileName}-edited-${peWidth}x${peHeight}.png`);
+    updatePeComposite();
+    downloadCanvas(peCompositeCanvas, `${sourceFileName}-edited-${peWidth}x${peHeight}.png`);
     showToast(`Downloaded edited ${peWidth}×${peHeight} PNG`);
   });
 
   peExportUpscaledBtn.addEventListener('click', () => {
     if (!peInitialized) return;
     commitSelection(false);
+    updatePeComposite();
     const factor = parseInt(peUpscaleFactor.value, 10);
     const up = document.createElement('canvas');
     up.width = peWidth * factor;
     up.height = peHeight * factor;
     const ctx = up.getContext('2d');
     ctx.imageSmoothingEnabled = false;
-    ctx.drawImage(peBuffer, 0, 0, up.width, up.height);
+    ctx.drawImage(peCompositeCanvas, 0, 0, up.width, up.height);
     downloadCanvas(up, `${sourceFileName}-edited-${peWidth}x${peHeight}-${factor}x.png`);
     showToast(`Downloaded ${up.width}×${up.height} (${factor}×) PNG`);
   });
@@ -3050,8 +3303,9 @@
   peCopyBtn.addEventListener('click', async () => {
     if (!peInitialized) return;
     commitSelection(false);
+    updatePeComposite();
     try {
-      const blob = await new Promise((resolve) => peBuffer.toBlob(resolve, 'image/png'));
+      const blob = await new Promise((resolve) => peCompositeCanvas.toBlob(resolve, 'image/png'));
       await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
       showToast('Copied edited 1:1 PNG to clipboard!');
     } catch {
@@ -3199,6 +3453,14 @@
           height: s.height,
           regions: (s.regions || []).map((r) => ({ ...r })),
           dataUrl: rgbaToDataUrl(s.data, s.width, s.height),
+          activeLayerId: s.activeLayerId || null,
+          layers: (s.layers || []).map((l) => ({
+            id: l.id,
+            name: l.name,
+            visible: l.visible,
+            opacity: l.opacity,
+            dataUrl: rgbaToDataUrl(l.data, s.width, s.height),
+          })),
         })),
       },
     };
@@ -3285,6 +3547,24 @@
             Array.isArray(s.regions) && s.regions.length > 0
               ? s.regions.map((r) => ({ ...r }))
               : [{ x: 0, y: 0, w: s.width, h: s.height }];
+          const loadedLayers = [];
+          if (Array.isArray(s.layers) && s.layers.length > 0) {
+            for (const l of s.layers) {
+              const lImg = await dataUrlToImage(l.dataUrl);
+              const lc = document.createElement('canvas');
+              lc.width = s.width;
+              lc.height = s.height;
+              const lCtx = lc.getContext('2d', { willReadFrequently: true });
+              lCtx.drawImage(lImg, 0, 0);
+              loadedLayers.push({
+                id: l.id,
+                name: l.name,
+                visible: l.visible !== false,
+                opacity: typeof l.opacity === 'number' ? l.opacity : 1,
+                data: new Uint8ClampedArray(lCtx.getImageData(0, 0, s.width, s.height).data),
+              });
+            }
+          }
           peSheets.push({
             id: s.id,
             name: s.name,
@@ -3292,6 +3572,8 @@
             width: s.width,
             height: s.height,
             data: new Uint8ClampedArray(imgData.data),
+            layers: loadedLayers.length > 0 ? loadedLayers : null,
+            activeLayerId: s.activeLayerId || null,
             regions: regs,
             history: [{ width: s.width, height: s.height, data: new Uint8ClampedArray(imgData.data), regions: regs }],
             historyIdx: 0,

@@ -353,6 +353,24 @@
       </section>
 
       <section class="control-group">
+        <div class="group-header">
+          <h3>Layers</h3>
+          <div class="sheet-header-actions">
+            <button id="peAddLayerBtn" class="btn-chip" type="button" title="Add a new layer to this sheet">+ Layer</button>
+            <button id="peMergeLayerBtn" class="btn-chip" type="button" title="Merge active layer down">Merge</button>
+          </div>
+        </div>
+        <div id="peLayerList" class="sheet-list" role="list"></div>
+        <label class="slider-field">
+          <div class="slider-label">
+            <span>Layer Opacity</span>
+            <output id="peLayerOpacityVal">100%</output>
+          </div>
+          <input id="peLayerOpacity" type="range" min="0" max="100" step="1" value="100" />
+        </label>
+      </section>
+
+      <section class="control-group">
         <h3>Expand Blank Space</h3>
         <div class="expand-row">
           <label class="field">
@@ -420,8 +438,15 @@
             <input id="peColorPicker" type="color" value="#ef4444" />
             <span id="peColorHex">#EF4444</span>
           </label>
-          <button id="peClearBtn" class="btn-chip" type="button" title="Clear all pixels">Clear</button>
+          <button id="peClearBtn" class="btn-chip" type="button" title="Clear active layer">Clear</button>
         </div>
+        <label class="slider-field">
+          <div class="slider-label">
+            <span>Brush Opacity</span>
+            <output id="peBrushOpacityVal">100%</output>
+          </div>
+          <input id="peBrushOpacity" type="range" min="1" max="100" step="1" value="100" />
+        </label>
         <div class="help-text">Sprite Palette (click to pick)</div>
         <div id="pePalette" class="palette-strip"></div>
       </section>
