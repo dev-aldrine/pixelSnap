@@ -314,6 +314,18 @@ body {
   gap: 5px;
 }
 
+.mirror-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 4px;
+}
+
+.mirror-row {
+  display: flex;
+  gap: 14px;
+}
+
 /* Sheets List & Expand Controls */
 .sheet-header-actions {
   display: flex;

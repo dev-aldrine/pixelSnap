@@ -104,6 +104,8 @@
   const peSelRotateBtn = document.getElementById('peSelRotateBtn');
   const peSelDeleteBtn = document.getElementById('peSelDeleteBtn');
   const peMirrorX = document.getElementById('peMirrorX');
+  const peMirrorY = document.getElementById('peMirrorY');
+  const peMirrorScope = document.getElementById('peMirrorScope');
   const peColorPicker = document.getElementById('peColorPicker');
   const peColorHex = document.getElementById('peColorHex');
   const peBrushOpacity = document.getElementById('peBrushOpacity');
@@ -2493,13 +2495,9 @@
       peCtx.globalAlpha = (parseInt(peBrushOpacity.value, 10) || 100) / 100;
       peCtx.fillStyle = peColorPicker.value;
       for (const [px, py] of pts) {
-        if (px >= 0 && px < peWidth && py >= 0 && py < peHeight) {
-          peCtx.fillRect(px * scale, py * scale, scale, scale);
-        }
-        if (peMirrorX.checked) {
-          const mx = peWidth - 1 - px;
-          if (mx >= 0 && mx < peWidth && py >= 0 && py < peHeight) {
-            peCtx.fillRect(mx * scale, py * scale, scale, scale);
+        for (const [mx, my] of getMirroredPoints(px, py)) {
+          if (mx >= 0 && mx < peWidth && my >= 0 && my < peHeight) {
+            peCtx.fillRect(mx * scale, my * scale, scale, scale);
           }
         }
       }
@@ -2572,17 +2570,44 @@
       peCtx.restore();
     }
 
-    // Hover highlight (when not in select tool)
-    if (peTool !== 'select' && peHoverX >= 0 && peHoverX < peWidth && peHoverY >= 0 && peHoverY < peHeight) {
+    // Draw mirror symmetry axis guide(s) when Mirror X or Mirror Y is enabled
+    if (peMirrorX.checked || peMirrorY.checked) {
+      const b =
+        peHoverX >= 0 && peHoverY >= 0
+          ? getMirrorBounds(peHoverX, peHoverY)
+          : peMirrorScope.value === 'sheet' && peRegions.length > 0
+            ? peRegions[0]
+            : { x: 0, y: 0, w: peWidth, h: peHeight };
       peCtx.save();
-      peCtx.strokeStyle = 'rgba(255, 255, 255, 0.9)';
+      peCtx.strokeStyle = 'rgba(56, 189, 248, 0.75)';
       peCtx.lineWidth = 1.5;
-      peCtx.strokeRect(peHoverX * scale + 0.75, peHoverY * scale + 0.75, scale - 1.5, scale - 1.5);
+      peCtx.setLineDash([4, 4]);
       if (peMirrorX.checked) {
-        const mx = peWidth - 1 - peHoverX;
-        peCtx.strokeStyle = 'rgba(108, 140, 255, 0.8)';
-        peCtx.strokeRect(mx * scale + 0.75, peHoverY * scale + 0.75, scale - 1.5, scale - 1.5);
+        const midX = (b.x + b.w / 2) * scale;
+        peCtx.beginPath();
+        peCtx.moveTo(midX, b.y * scale);
+        peCtx.lineTo(midX, (b.y + b.h) * scale);
+        peCtx.stroke();
       }
+      if (peMirrorY.checked) {
+        const midY = (b.y + b.h / 2) * scale;
+        peCtx.beginPath();
+        peCtx.moveTo(b.x * scale, midY);
+        peCtx.lineTo((b.x + b.w) * scale, midY);
+        peCtx.stroke();
+      }
+      peCtx.restore();
+    }
+
+    // Hover highlight (when not in select tool)
+    if (peTool !== 'select' && peTool !== 'sheet' && peHoverX >= 0 && peHoverX < peWidth && peHoverY >= 0 && peHoverY < peHeight) {
+      peCtx.save();
+      const mPts = getMirroredPoints(peHoverX, peHoverY);
+      mPts.forEach(([hx, hy], idx) => {
+        peCtx.strokeStyle = idx === 0 ? 'rgba(255, 255, 255, 0.9)' : 'rgba(56, 189, 248, 0.85)';
+        peCtx.lineWidth = 1.5;
+        peCtx.strokeRect(hx * scale + 0.75, hy * scale + 0.75, scale - 1.5, scale - 1.5);
+      });
       peCtx.restore();
     }
 
@@ -2712,6 +2737,34 @@
     });
   }
 
+  // Mirroring helper: returns bounds { x, y, w, h } for either the specific sheet region containing (px, py)
+  // or the entire workspace depending on peMirrorScope
+  function getMirrorBounds(px, py) {
+    if (peMirrorScope.value === 'sheet' && peRegions.length > 0) {
+      const reg = peRegions.find(
+        (r) => px >= r.x && px < r.x + r.w && py >= r.y && py < r.y + r.h
+      );
+      if (reg) return reg;
+    }
+    return { x: 0, y: 0, w: peWidth, h: peHeight };
+  }
+
+  function getMirroredPoints(x, y) {
+    const pts = [[x, y]];
+    const mxOn = peMirrorX.checked;
+    const myOn = peMirrorY.checked;
+    if (!mxOn && !myOn) return pts;
+
+    const b = getMirrorBounds(x, y);
+    const mx = b.x + (b.w - 1 - (x - b.x));
+    const my = b.y + (b.h - 1 - (y - b.y));
+
+    if (mxOn) pts.push([mx, y]);
+    if (myOn) pts.push([x, my]);
+    if (mxOn && myOn) pts.push([mx, my]);
+    return pts;
+  }
+
   function setPixel(x, y, r, g, b, a, blend = false) {
     if (x < 0 || x >= peWidth || y < 0 || y >= peHeight) return;
     const idx = (y * peWidth + x) * 4;
@@ -2744,17 +2797,11 @@
     let err = dx - dy;
 
     while (true) {
-      const key = `${x0},${y0}`;
-      if (!blend || !peStrokePainted.has(key)) {
-        setPixel(x0, y0, r, g, b, a, blend);
-        if (blend) peStrokePainted.add(key);
-      }
-      if (peMirrorX.checked) {
-        const mx = peWidth - 1 - x0;
-        const mKey = `${mx},${y0}`;
-        if (!blend || !peStrokePainted.has(mKey)) {
-          setPixel(mx, y0, r, g, b, a, blend);
-          if (blend) peStrokePainted.add(mKey);
+      for (const [px, py] of getMirroredPoints(x0, y0)) {
+        const key = `${px},${py}`;
+        if (!blend || !peStrokePainted.has(key)) {
+          setPixel(px, py, r, g, b, a, blend);
+          if (blend) peStrokePainted.add(key);
         }
       }
       if (x0 === x1 && y0 === y1) break;
@@ -2830,8 +2877,13 @@
       if (isStart) {
         const rgb = hexToRgb(peColorPicker.value);
         const isGlobal = peFillGlobal.checked;
-        floodFill(x, y, rgb, isGlobal);
-        if (!isGlobal && peMirrorX.checked) floodFill(peWidth - 1 - x, y, rgb, false);
+        if (isGlobal) {
+          floodFill(x, y, rgb, true);
+        } else {
+          for (const [fx, fy] of getMirroredPoints(x, y)) {
+            floodFill(fx, fy, rgb, false);
+          }
+        }
         peBufCtx.putImageData(peImageData, 0, 0);
         renderPixelEditor();
         refreshPePalette();
@@ -3162,8 +3214,9 @@
       const brushAlpha = Math.round(((parseInt(peBrushOpacity.value, 10) || 100) / 100) * 255);
       const blend = brushAlpha < 255;
       for (const [px, py] of pts) {
-        setPixel(px, py, r, g, b, brushAlpha, blend);
-        if (peMirrorX.checked) setPixel(peWidth - 1 - px, py, r, g, b, brushAlpha, blend);
+        for (const [mx, my] of getMirroredPoints(px, py)) {
+          setPixel(mx, my, r, g, b, brushAlpha, blend);
+        }
       }
       peShapeDrag = null;
       peBufCtx.putImageData(peImageData, 0, 0);
@@ -3272,6 +3325,9 @@
   });
 
   peGridToggle.addEventListener('change', renderPixelEditor);
+  peMirrorX.addEventListener('change', renderPixelEditor);
+  peMirrorY.addEventListener('change', renderPixelEditor);
+  peMirrorScope.addEventListener('change', renderPixelEditor);
   peSheetTintToggle.addEventListener('change', renderPixelEditor);
   peSheetEdgesToggle.addEventListener('change', renderPixelEditor);
   peZoomInBtn.addEventListener('click', () => stepPeZoom(1));

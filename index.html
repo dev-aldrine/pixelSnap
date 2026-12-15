@@ -425,10 +425,22 @@
           <button id="peSelRotateBtn" class="btn-chip" type="button" title="Rotate selection 90° clockwise">Rot 90°</button>
           <button id="peSelDeleteBtn" class="btn-chip" type="button" title="Delete selected pixels">Delete</button>
         </div>
-        <label class="checkbox-row">
-          <input id="peMirrorX" type="checkbox" />
-          <span>Mirror Horizontally</span>
-        </label>
+        <div class="mirror-controls">
+          <div class="mirror-row">
+            <label class="checkbox-row">
+              <input id="peMirrorX" type="checkbox" />
+              <span>Mirror X</span>
+            </label>
+            <label class="checkbox-row">
+              <input id="peMirrorY" type="checkbox" />
+              <span>Mirror Y</span>
+            </label>
+          </div>
+          <select id="peMirrorScope" class="select-input" title="Choose whether mirroring applies to the specific sheet you're drawing in or the whole workspace">
+            <option value="sheet" selected>Mirror Scope: Current Sheet</option>
+            <option value="workspace">Mirror Scope: Whole Workspace</option>
+          </select>
+        </div>
       </section>
 
       <section class="control-group">
