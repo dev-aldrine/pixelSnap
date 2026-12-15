@@ -1449,7 +1449,10 @@
       item.appendChild(info);
       item.appendChild(actions);
 
-      item.addEventListener('click', () => activateLayer(layer.id));
+      item.addEventListener('click', () => {
+        if (layer.id === peActiveLayerId) return;
+        activateLayer(layer.id);
+      });
       peLayerList.appendChild(item);
     }
   }
@@ -2201,7 +2204,10 @@
       item.appendChild(info);
       item.appendChild(actions);
 
-      item.addEventListener('click', () => activateSheet(sheet.id));
+      item.addEventListener('click', () => {
+        if (sheet.id === peActiveSheetId && activeMode === 'editor') return;
+        activateSheet(sheet.id);
+      });
       peSheetList.appendChild(item);
     }
   }
