@@ -68,8 +68,14 @@
   // Mode Tabs & Pixel Editor DOM
   const tabConverter = document.getElementById('tabConverter');
   const tabEditor = document.getElementById('tabEditor');
+  const tabStitch = document.getElementById('tabStitch');
   const converterWorkspace = document.getElementById('converterWorkspace');
   const pixelEditorWorkspace = document.getElementById('pixelEditorWorkspace');
+  const peWorkspaceTitle = document.getElementById('peWorkspaceTitle');
+  const peSheetTintWrap = document.getElementById('peSheetTintWrap');
+  const peSheetEdgesWrap = document.getElementById('peSheetEdgesWrap');
+  const peLayersSection = document.getElementById('peLayersSection');
+  const peExpandSection = document.getElementById('peExpandSection');
 
   const peCanvas = document.getElementById('peCanvas');
   const peCtx = peCanvas.getContext('2d');
@@ -1244,7 +1250,9 @@
   let peHistory = [];
   let peHistoryIdx = -1;
   let peInitialized = false;
-  let activeMode = 'converter'; // 'converter' | 'editor'
+  let activeMode = 'converter'; // 'converter' | 'editor' | 'stitch'
+  let peStitchSheet = null; // Dedicated modular stitch workspace (separate from individual peSheets!)
+  let peLastIndividualSheetId = null;
 
   // Multi-sheet & Layer state
   const peCompositeCanvas = document.createElement('canvas');
@@ -1818,18 +1826,22 @@
 
   function saveActiveSheetState() {
     if (!peActiveSheetId || !peImageData) return;
-    const sheet = peSheets.find((s) => s.id === peActiveSheetId);
+    const isStitch = peActiveSheetId === '__stitch__';
+    const sheet = isStitch ? peStitchSheet : peSheets.find((s) => s.id === peActiveSheetId);
     if (!sheet) return;
     syncActiveLayerFromBuffer();
     updatePeComposite();
     const syncedData = new Uint8ClampedArray(peCompositeCtx.getImageData(0, 0, peWidth, peHeight).data);
     const syncedLayers = peLayers.map((l) => ({ ...l, data: new Uint8ClampedArray(l.data) }));
     const syncedRegions = peRegions.map((r) => ({ ...r }));
-    const targets = sheet.linkGroupId
-      ? peSheets.filter((s) => s.linkGroupId === sheet.linkGroupId)
-      : [sheet];
+    const targets = isStitch
+      ? [peStitchSheet]
+      : sheet.linkGroupId
+        ? peSheets.filter((s) => s.linkGroupId === sheet.linkGroupId)
+        : [sheet];
 
-    // 1. Outward sync (diff-aware & rotation-aware)
+    // 1. Outward sync (diff-aware & rotation-aware): sync edits made in Stitch Workspace
+    //    back to the individual original sheets (without altering their dimensions!)
     const updatedSourceIds = new Set();
     for (const reg of syncedRegions) {
       if (!reg.sourceSheetId || updatedSourceIds.has(reg.sourceSheetId)) continue;
@@ -1842,6 +1854,11 @@
         : [orig];
       for (const ot of origTargets) {
         blitRegionToSource(syncedData, peWidth, reg, ot.data, ot.width, ot.height);
+        // Also update the active layer of the individual sheet so switching to it shows the edit!
+        if (Array.isArray(ot.layers) && ot.layers.length > 0) {
+          const targetLayer = ot.layers.find((l) => l.id === ot.activeLayerId) || ot.layers[ot.layers.length - 1];
+          targetLayer.data = new Uint8ClampedArray(ot.data);
+        }
         if (ot.history && ot.history[ot.historyIdx]) {
           ot.history[ot.historyIdx].data = new Uint8ClampedArray(ot.data);
         }
@@ -1849,7 +1866,7 @@
       updatedSourceIds.add(reg.sourceSheetId);
     }
 
-    // Mirror any updated sourceSheetId to sibling regions on the active composite sheet
+    // Mirror any updated sourceSheetId to sibling regions on the active Stitch Workspace
     if (updatedSourceIds.size > 0) {
       let mirrored = false;
       for (const reg of syncedRegions) {
@@ -1864,6 +1881,7 @@
       if (mirrored) {
         peImageData.data.set(syncedData);
         peBufCtx.putImageData(peImageData, 0, 0);
+        syncActiveLayerFromBuffer();
       }
     }
 
@@ -1878,32 +1896,53 @@
       t.historyIdx = peHistoryIdx;
     }
 
-    // 2. Inward sync: if any other composite sheet has THIS sheet stitched inside it,
-    //    reflect edits made here into that composite sheet's stitched region (respecting rotation/flip)!
-    const myIds = new Set(targets.map((t) => t.id));
-    for (const other of peSheets) {
-      if (myIds.has(other.id) || !other.regions) continue;
-      for (const reg of other.regions) {
+    // 2. Inward sync: if editing an individual sheet, reflect edits into Stitch Workspace
+    if (!isStitch && peStitchSheet && peStitchSheet.regions) {
+      const myIds = new Set(targets.map((t) => t.id));
+      for (const reg of peStitchSheet.regions) {
         if (!reg.sourceSheetId || !myIds.has(reg.sourceSheetId)) continue;
         const rot = ((reg.rot || 0) % 360 + 360) % 360;
         const expectedW = rot === 90 || rot === 270 ? peHeight : peWidth;
         const expectedH = rot === 90 || rot === 270 ? peWidth : peHeight;
         if (reg.w === expectedW && reg.h === expectedH) {
-          blitSourceToRegion(syncedData, peWidth, peHeight, other.data, other.width, reg);
-          if (other.history && other.history[other.historyIdx]) {
-            other.history[other.historyIdx].data = new Uint8ClampedArray(other.data);
+          blitSourceToRegion(syncedData, peWidth, peHeight, peStitchSheet.data, peStitchSheet.width, reg);
+          if (Array.isArray(peStitchSheet.layers) && peStitchSheet.layers.length > 0) {
+            peStitchSheet.layers[0].data = new Uint8ClampedArray(peStitchSheet.data);
+          }
+          if (peStitchSheet.history && peStitchSheet.history[peStitchSheet.historyIdx]) {
+            peStitchSheet.history[peStitchSheet.historyIdx].data = new Uint8ClampedArray(peStitchSheet.data);
           }
         }
       }
     }
   }
 
-  function activateSheet(id) {
-    commitSelection(true);
-    saveActiveSheetState();
-    const sheet = peSheets.find((s) => s.id === id);
-    if (!sheet) return;
+  function ensureStitchSheetInitialized() {
+    if (peStitchSheet) return;
+    if (peSheets.length === 0) {
+      createBlankSheet(16, 16, 'Sheet 1');
+    }
+    const base = peSheets.find((s) => s.id === peLastIndividualSheetId) || peSheets[0];
+    const initRegions = [{ x: 0, y: 0, w: base.width, h: base.height, sourceSheetId: base.id, rot: 0, flipH: false, flipV: false }];
+    const lid = `layer-stitch-${Date.now()}`;
+    peStitchSheet = {
+      id: '__stitch__',
+      name: 'Stitch Workspace',
+      linkGroupId: null,
+      width: base.width,
+      height: base.height,
+      data: new Uint8ClampedArray(base.data),
+      layers: [{ id: lid, name: 'Stitch Canvas', visible: true, opacity: 1, data: new Uint8ClampedArray(base.data) }],
+      activeLayerId: lid,
+      regions: initRegions,
+      history: [{ width: base.width, height: base.height, data: new Uint8ClampedArray(base.data), regions: initRegions }],
+      historyIdx: 0,
+    };
+  }
+
+  function loadSheetIntoEditor(sheet) {
     peActiveSheetId = sheet.id;
+    if (sheet.id !== '__stitch__') peLastIndividualSheetId = sheet.id;
     peWidth = sheet.width;
     peHeight = sheet.height;
     peRegions = sheet.regions ? sheet.regions.map((r) => ({ ...r })) : [{ x: 0, y: 0, w: peWidth, h: peHeight }];
@@ -1928,11 +1967,25 @@
     peHistory = sheet.history;
     peHistoryIdx = sheet.historyIdx;
     peInitialized = true;
+    peSelectedRegionIdx = -1;
     updatePeHistoryButtons();
     renderPixelEditor();
     refreshPePalette();
     renderSheetList();
     renderLayerList();
+  }
+
+  function activateSheet(id) {
+    commitSelection(true);
+    saveActiveSheetState();
+    const sheet = peSheets.find((s) => s.id === id);
+    if (!sheet) return;
+    if (activeMode === 'stitch') {
+      // Clicking an individual sheet in the list switches back to Pixel Editor to edit it individually
+      activeMode = 'editor';
+      updateWorkspaceTabUI();
+    }
+    loadSheetIntoEditor(sheet);
   }
 
   function createSheetFromCanvas(srcCanvas, name) {
@@ -2209,23 +2262,60 @@
     stitchDialog.showModal();
   }
 
-  function switchTab(mode) {
-    activeMode = mode;
-    const isEditor = mode === 'editor';
-    tabConverter.classList.toggle('active', !isEditor);
-    tabConverter.setAttribute('aria-selected', String(!isEditor));
+  function updateWorkspaceTabUI() {
+    const isConv = activeMode === 'converter';
+    const isEditor = activeMode === 'editor';
+    const isStitch = activeMode === 'stitch';
+
+    tabConverter.classList.toggle('active', isConv);
+    tabConverter.setAttribute('aria-selected', String(isConv));
     tabEditor.classList.toggle('active', isEditor);
     tabEditor.setAttribute('aria-selected', String(isEditor));
+    tabStitch.classList.toggle('active', isStitch);
+    tabStitch.setAttribute('aria-selected', String(isStitch));
 
-    converterWorkspace.classList.toggle('hidden', isEditor);
-    pixelEditorWorkspace.classList.toggle('hidden', !isEditor);
+    converterWorkspace.classList.toggle('hidden', !isConv);
+    pixelEditorWorkspace.classList.toggle('hidden', isConv);
 
-    if (isEditor && !peInitialized) {
-      if (sourceImage && trueResultCanvas.width > 0) {
-        createSheetFromCanvas(trueResultCanvas, sourceFileName);
+    peWorkspaceTitle.textContent = isStitch ? 'Stitch Workspace' : 'Pixel Editor';
+    peSheetTintWrap.classList.toggle('hidden', !isStitch);
+    peSheetEdgesWrap.classList.toggle('hidden', !isStitch);
+    peLayersSection.classList.toggle('hidden', isStitch);
+    peExpandSection.classList.toggle('hidden', isStitch);
+    if (!isStitch && peTool === 'sheet') {
+      setPeTool('pencil');
+    }
+  }
+
+  function switchTab(mode) {
+    if (peInitialized) {
+      commitSelection(true);
+      saveActiveSheetState();
+    }
+    activeMode = mode;
+    updateWorkspaceTabUI();
+
+    if (mode === 'editor') {
+      if (!peInitialized || peSheets.length === 0) {
+        if (sourceImage && trueResultCanvas.width > 0) {
+          createSheetFromCanvas(trueResultCanvas, sourceFileName);
+        } else {
+          createBlankSheet(16, 16, 'Sheet 1');
+        }
       } else {
-        createBlankSheet(16, 16, 'Sheet 1');
+        const target = peSheets.find((s) => s.id === peLastIndividualSheetId) || peSheets[0];
+        loadSheetIntoEditor(target);
       }
+    } else if (mode === 'stitch') {
+      if (peSheets.length === 0) {
+        if (sourceImage && trueResultCanvas.width > 0) {
+          createSheetFromCanvas(trueResultCanvas, sourceFileName);
+        } else {
+          createBlankSheet(16, 16, 'Sheet 1');
+        }
+      }
+      ensureStitchSheetInitialized();
+      loadSheetIntoEditor(peStitchSheet);
     }
   }
 
@@ -2687,6 +2777,8 @@
   function renderPerSheetEdgeButtons(scale) {
     if (!peEdgeButtons) return;
     peEdgeButtons.innerHTML = '';
+    // Only show per-sheet "+" stitch buttons in the Stitch Workspace tab!
+    if (activeMode !== 'stitch') return;
     const offset = 36;
 
     for (const reg of peRegions) {
@@ -2907,9 +2999,10 @@
     renderPixelEditor();
   }
 
-  // Pixel Editor event listeners
+  // Pixel Editor & Stitch Workspace tab listeners
   tabConverter.addEventListener('click', () => switchTab('converter'));
   tabEditor.addEventListener('click', () => switchTab('editor'));
+  tabStitch.addEventListener('click', () => switchTab('stitch'));
 
   sendToEditorBtn.addEventListener('click', () => {
     if (!sourceImage) return;
@@ -3403,9 +3496,9 @@
     }
   });
 
-  // Keyboard shortcuts for Pixel Editor
+  // Keyboard shortcuts for Pixel Editor & Stitch Workspace
   window.addEventListener('keydown', (e) => {
-    if (activeMode !== 'editor') return;
+    if (activeMode !== 'editor' && activeMode !== 'stitch') return;
     if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT' || e.target.tagName === 'TEXTAREA') return;
 
     const k = e.key.toLowerCase();
@@ -3534,7 +3627,15 @@
         bgContiguous: bgContiguous.checked,
       },
       editor: {
-        activeSheetId: peActiveSheetId,
+        activeSheetId: peLastIndividualSheetId || peActiveSheetId,
+        stitchSheet: peStitchSheet
+          ? {
+              width: peStitchSheet.width,
+              height: peStitchSheet.height,
+              regions: (peStitchSheet.regions || []).map((r) => ({ ...r })),
+              dataUrl: rgbaToDataUrl(peStitchSheet.data, peStitchSheet.width, peStitchSheet.height),
+            }
+          : null,
         sheets: peSheets.map((s) => ({
           id: s.id,
           name: s.name,
@@ -3670,10 +3771,39 @@
           });
         }
         const targetId = peSheets.some((s) => s.id === ed.activeSheetId) ? ed.activeSheetId : peSheets[0].id;
+        peLastIndividualSheetId = targetId;
+
+        if (ed.stitchSheet && ed.stitchSheet.dataUrl) {
+          const sImg = await dataUrlToImage(ed.stitchSheet.dataUrl);
+          const sc = document.createElement('canvas');
+          sc.width = ed.stitchSheet.width;
+          sc.height = ed.stitchSheet.height;
+          const sCtx = sc.getContext('2d', { willReadFrequently: true });
+          sCtx.drawImage(sImg, 0, 0);
+          const sData = new Uint8ClampedArray(sCtx.getImageData(0, 0, sc.width, sc.height).data);
+          const sRegs = (ed.stitchSheet.regions || []).map((r) => ({ ...r }));
+          const lid = `layer-stitch-${Date.now()}`;
+          peStitchSheet = {
+            id: '__stitch__',
+            name: 'Stitch Workspace',
+            linkGroupId: null,
+            width: sc.width,
+            height: sc.height,
+            data: sData,
+            layers: [{ id: lid, name: 'Stitch Canvas', visible: true, opacity: 1, data: new Uint8ClampedArray(sData) }],
+            activeLayerId: lid,
+            regions: sRegs,
+            history: [{ width: sc.width, height: sc.height, data: new Uint8ClampedArray(sData), regions: sRegs }],
+            historyIdx: 0,
+          };
+        } else {
+          peStitchSheet = null;
+        }
+
         activateSheet(targetId);
       }
 
-      if (project.activeMode === 'editor' || project.activeMode === 'converter') {
+      if (project.activeMode === 'editor' || project.activeMode === 'converter' || project.activeMode === 'stitch') {
         switchTab(project.activeMode);
       }
       showToast(`Loaded ${file.name}`);

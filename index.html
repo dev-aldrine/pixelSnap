@@ -25,6 +25,9 @@
       <button id="tabEditor" class="mode-tab" role="tab" aria-selected="false" type="button">
         Pixel Editor
       </button>
+      <button id="tabStitch" class="mode-tab" role="tab" aria-selected="false" type="button">
+        Stitch Workspace
+      </button>
     </nav>
 
     <div class="topbar-actions">
@@ -292,7 +295,7 @@
       <div class="canvas-card editor-main-card">
         <div class="card-header">
           <div class="card-title">
-            <span>Pixel Editor</span>
+            <span id="peWorkspaceTitle">Pixel Editor</span>
             <span id="peSizeBadge" class="badge badge-accent">16 × 16 px</span>
             <span id="peCursorBadge" class="badge">x: —, y: —</span>
           </div>
@@ -313,11 +316,11 @@
               <input id="peGridToggle" type="checkbox" checked />
               <span>Grid</span>
             </label>
-            <label class="toggle-chip" title="Toggle alternating darker tint on stitched sheets">
+            <label id="peSheetTintWrap" class="toggle-chip" title="Toggle alternating darker tint on stitched sheets">
               <input id="peSheetTintToggle" type="checkbox" checked />
               <span>Sheet Tint</span>
             </label>
-            <label class="toggle-chip" title="Toggle dashed border lines between stitched sheets">
+            <label id="peSheetEdgesWrap" class="toggle-chip" title="Toggle dashed border lines between stitched sheets">
               <input id="peSheetEdgesToggle" type="checkbox" checked />
               <span>Sheet Edges</span>
             </label>
@@ -352,7 +355,7 @@
         <div id="peSheetList" class="sheet-list" role="list"></div>
       </section>
 
-      <section class="control-group">
+      <section id="peLayersSection" class="control-group">
         <div class="group-header">
           <h3>Layers</h3>
           <div class="sheet-header-actions">
@@ -370,7 +373,7 @@
         </label>
       </section>
 
-      <section class="control-group">
+      <section id="peExpandSection" class="control-group">
         <h3>Expand Blank Space</h3>
         <div class="expand-row">
           <label class="field">
