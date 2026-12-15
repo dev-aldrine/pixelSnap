@@ -2753,10 +2753,11 @@
 
   peViewport.addEventListener('contextmenu', (e) => e.preventDefault());
 
-  // Right-click, Middle-click, or Space+Drag anywhere in the editor viewport to pan the canvas
+  // Left-click outside the sheet (on viewport background), Middle-click, or Space+Drag to pan
   peViewport.addEventListener('pointerdown', (e) => {
     if (!peImageData) return;
-    if (e.button === 2 || e.button === 1 || peSpaceDown) {
+    const clickedOutsideSheet = e.target === peViewport;
+    if ((e.button === 0 && clickedOutsideSheet) || e.button === 1 || peSpaceDown) {
       e.preventDefault();
       peIsPanning = true;
       pePanStartX = e.clientX;
@@ -2783,8 +2784,8 @@
 
   peCanvas.addEventListener('pointerdown', (e) => {
     if (!peImageData) return;
-    // Right-click, middle-click, and Space+Drag are handled by peViewport for panning
-    if (e.button === 2 || e.button === 1 || peSpaceDown) return;
+    // Middle-click and Space+Drag are handled by peViewport for panning
+    if (e.button === 1 || peSpaceDown) return;
 
     const rect = peCanvas.getBoundingClientRect();
     const cx = ((e.clientX - rect.left) / rect.width) * peCanvas.width;
