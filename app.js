@@ -91,6 +91,8 @@
   const peRegFlipHBtn = document.getElementById('peRegFlipHBtn');
   const peRegFlipVBtn = document.getElementById('peRegFlipVBtn');
   const peRegRemoveBtn = document.getElementById('peRegRemoveBtn');
+  const peFillOptions = document.getElementById('peFillOptions');
+  const peFillGlobal = document.getElementById('peFillGlobal');
   const peShapeOptions = document.getElementById('peShapeOptions');
   const peShapeFilled = document.getElementById('peShapeFilled');
   const peSelActions = document.getElementById('peSelActions');
@@ -2211,6 +2213,7 @@
     if (tool !== 'sheet') peSelectedRegionIdx = -1;
     else if (peSelectedRegionIdx < 0 && peRegions.length > 0) peSelectedRegionIdx = 0;
     peToolBtns.forEach((b) => b.classList.toggle('active', b.dataset.tool === tool));
+    peFillOptions.classList.toggle('hidden', tool !== 'fill');
     peShapeOptions.classList.toggle('hidden', tool !== 'rect' && tool !== 'ellipse');
     updateSelActionsUI();
     updateRegionActionsUI();
@@ -2547,12 +2550,24 @@
     }
   }
 
-  function floodFill(startX, startY, fillRgb) {
+  function floodFill(startX, startY, fillRgb, globalMode = false) {
     if (startX < 0 || startX >= peWidth || startY < 0 || startY >= peHeight) return;
     const d = peImageData.data;
     const startIdx = (startY * peWidth + startX) * 4;
     const tr = d[startIdx], tg = d[startIdx + 1], tb = d[startIdx + 2], ta = d[startIdx + 3];
     if (tr === fillRgb[0] && tg === fillRgb[1] && tb === fillRgb[2] && ta === 255) return;
+
+    if (globalMode) {
+      for (let i = 0; i < d.length; i += 4) {
+        if (d[i] === tr && d[i + 1] === tg && d[i + 2] === tb && d[i + 3] === ta) {
+          d[i] = fillRgb[0];
+          d[i + 1] = fillRgb[1];
+          d[i + 2] = fillRgb[2];
+          d[i + 3] = 255;
+        }
+      }
+      return;
+    }
 
     const visited = new Uint8Array(peWidth * peHeight);
     const stack = [[startX, startY]];
@@ -2600,8 +2615,9 @@
     if (!isErase && peTool === 'fill') {
       if (isStart) {
         const rgb = hexToRgb(peColorPicker.value);
-        floodFill(x, y, rgb);
-        if (peMirrorX.checked) floodFill(peWidth - 1 - x, y, rgb);
+        const isGlobal = peFillGlobal.checked;
+        floodFill(x, y, rgb, isGlobal);
+        if (!isGlobal && peMirrorX.checked) floodFill(peWidth - 1 - x, y, rgb, false);
         peBufCtx.putImageData(peImageData, 0, 0);
         renderPixelEditor();
         refreshPePalette();
