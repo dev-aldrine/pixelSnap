@@ -2756,7 +2756,7 @@
   // Left-click outside the sheet (on viewport background), Middle-click, or Space+Drag to pan
   peViewport.addEventListener('pointerdown', (e) => {
     if (!peImageData) return;
-    const clickedOutsideSheet = e.target === peViewport;
+    const clickedOutsideSheet = e.target !== peCanvas && !e.target.closest('button');
     if ((e.button === 0 && clickedOutsideSheet) || e.button === 1 || peSpaceDown) {
       e.preventDefault();
       peIsPanning = true;
