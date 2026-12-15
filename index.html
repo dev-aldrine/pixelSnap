@@ -1,0 +1,503 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PixelSnap — True-Resolution Pixel Art Converter</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-icon" aria-hidden="true">
+        <span></span><span></span><span></span><span></span>
+      </div>
+      <div>
+        <h1>PixelSnap</h1>
+        <p class="subtitle">AI-to-True-Resolution Pixel Converter</p>
+      </div>
+    </div>
+
+    <nav class="mode-tabs" role="tablist" aria-label="Workspace mode">
+      <button id="tabConverter" class="mode-tab active" role="tab" aria-selected="true" type="button">
+        Converter
+      </button>
+      <button id="tabEditor" class="mode-tab" role="tab" aria-selected="false" type="button">
+        Pixel Editor
+      </button>
+    </nav>
+
+    <div class="topbar-actions">
+      <button id="saveProjectBtn" class="btn btn-ghost" type="button" title="Save your full workspace state as a .psnap project file">
+        Save .psnap
+      </button>
+      <label class="btn btn-ghost" for="loadProjectInput" title="Load a saved .psnap project file">
+        Load .psnap
+        <input id="loadProjectInput" type="file" accept=".psnap,application/json" hidden />
+      </label>
+      <button id="sampleBtn" class="btn btn-ghost" type="button" title="Generate a simulated blurry AI 16x16 sprite to test">
+        Load Sample
+      </button>
+      <label class="btn btn-secondary" for="fileInput">
+        Upload Image
+        <input id="fileInput" type="file" accept="image/*" hidden />
+      </label>
+      <button id="exportTrueBtn" class="btn btn-primary" type="button" disabled>
+        Download 1:1 PNG
+      </button>
+    </div>
+  </header>
+
+  <main id="converterWorkspace" class="workspace">
+    <!-- Left/Center: Canvases -->
+    <section class="stage-area" aria-label="Image workspace">
+      <!-- Empty Dropzone -->
+      <div id="dropzone" class="dropzone" tabindex="0" role="button" aria-label="Drop an image, click to upload, or paste from clipboard">
+        <div class="dropzone-inner">
+          <div class="dropzone-icon" aria-hidden="true">⬚</div>
+          <h2>Drop an AI-generated pixel image here</h2>
+          <p>Click to browse, drag &amp; drop, or press <kbd>⌘V</kbd> / <kbd>Ctrl+V</kbd> to paste</p>
+          <div class="dropzone-buttons">
+            <button id="dropUploadBtn" class="btn btn-primary" type="button">Choose Image</button>
+            <button id="dropSampleBtn" class="btn btn-secondary" type="button">Try Simulated AI Sample</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Dual Canvas View (hidden until image loaded) -->
+      <div id="editorView" class="editor-view hidden">
+        <div class="canvas-card">
+          <div class="card-header">
+            <div class="card-title">
+              <span>Source &amp; Grid</span>
+              <span id="sourceInfo" class="badge">—</span>
+            </div>
+            <div class="card-tools">
+              <label class="toggle-chip">
+                <input id="showGridToggle" type="checkbox" checked />
+                <span>Grid</span>
+              </label>
+              <label class="toggle-chip">
+                <input id="showDotsToggle" type="checkbox" checked />
+                <span>Dots</span>
+              </label>
+              <button id="zoomSelectionBtn" class="btn-chip" type="button" title="Zoom in on the selected sprite box">
+                Zoom Box
+              </button>
+              <button id="resetCropBtn" class="btn-chip" type="button" title="Reset selection box to full image">
+                Full Image
+              </button>
+              <button id="eyedropperBtn" class="btn-chip" type="button" title="Click on the source image to pick a background color to remove">
+                Eyedropper
+              </button>
+            </div>
+          </div>
+          <div class="canvas-viewport checkerboard" id="sourceViewport">
+            <canvas id="sourceCanvas"></canvas>
+            <div id="eyedropperHint" class="viewport-hint hidden">Click any pixel to pick background color</div>
+          </div>
+          <div class="card-footer source-footer">
+            <span>Drag corners to resize • Drag inside to move • Drag outside to draw a new box</span>
+            <span id="cropInfo" class="badge">Full</span>
+          </div>
+        </div>
+
+        <div class="canvas-card">
+          <div class="card-header">
+            <div class="card-title">
+              <span>True Pixel Output</span>
+              <span id="outputInfo" class="badge badge-accent">16 × 16 px</span>
+              <span id="colorCountBadge" class="badge">0 colors</span>
+            </div>
+            <div class="card-tools">
+              <div class="bg-switcher" role="group" aria-label="Preview background">
+                <button class="bg-dot active" data-bg="checkerboard" title="Checkerboard" type="button"></button>
+                <button class="bg-dot bg-dark" data-bg="dark" title="Dark" type="button"></button>
+                <button class="bg-dot bg-light" data-bg="light" title="Light" type="button"></button>
+                <button class="bg-dot bg-magenta" data-bg="magenta" title="Magenta" type="button"></button>
+              </div>
+              <label class="toggle-chip">
+                <input id="outputGridToggle" type="checkbox" />
+                <span>Pixel Grid</span>
+              </label>
+            </div>
+          </div>
+          <div class="canvas-viewport checkerboard" id="outputViewport">
+            <canvas id="outputCanvas"></canvas>
+          </div>
+          <div class="card-footer output-footer">
+            <div id="paletteStrip" class="palette-strip" aria-label="Detected color palette"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Right: Controls Panel -->
+    <aside class="controls-panel" aria-label="Conversion settings">
+      <!-- Resolution -->
+      <section class="control-group">
+        <h3>Target Resolution</h3>
+        <div class="preset-grid" role="group" aria-label="Resolution presets">
+          <button class="preset-btn" data-size="8" type="button">8×8</button>
+          <button class="preset-btn active" data-size="16" type="button">16×16</button>
+          <button class="preset-btn" data-size="24" type="button">24×24</button>
+          <button class="preset-btn" data-size="32" type="button">32×32</button>
+          <button class="preset-btn" data-size="48" type="button">48×48</button>
+          <button class="preset-btn" data-size="64" type="button">64×64</button>
+        </div>
+        <div class="dim-row">
+          <label class="field">
+            <span>Width</span>
+            <input id="targetWidth" type="number" min="2" max="256" value="16" />
+          </label>
+          <button id="lockAspectBtn" class="icon-btn active" type="button" title="Lock square / aspect ratio" aria-pressed="true">
+            ⛓
+          </button>
+          <label class="field">
+            <span>Height</span>
+            <input id="targetHeight" type="number" min="2" max="256" value="16" />
+          </label>
+        </div>
+      </section>
+
+      <!-- Sampling -->
+      <section class="control-group">
+        <h3>Sampling Method</h3>
+        <select id="samplingMethod" class="select-input">
+          <option value="dominant" selected>Dominant Color (Best for AI art)</option>
+          <option value="center">Exact Center Pixel</option>
+          <option value="median">Median (Noise-resistant)</option>
+          <option value="average">Average (Box filter)</option>
+        </select>
+        <p class="help-text">Dominant samples the inner core of each cell to ignore blurry AI edges.</p>
+      </section>
+
+      <!-- Grid Alignment -->
+      <section class="control-group">
+        <div class="group-header">
+          <h3>Grid Alignment</h3>
+          <button id="resetGridBtn" class="link-btn" type="button">Reset</button>
+        </div>
+
+        <label class="slider-field">
+          <div class="slider-label">
+            <span>X Offset</span>
+            <output id="offsetXVal">0%</output>
+          </div>
+          <input id="offsetX" type="range" min="-50" max="50" step="1" value="0" />
+        </label>
+
+        <label class="slider-field">
+          <div class="slider-label">
+            <span>Y Offset</span>
+            <output id="offsetYVal">0%</output>
+          </div>
+          <input id="offsetY" type="range" min="-50" max="50" step="1" value="0" />
+        </label>
+
+        <label class="slider-field">
+          <div class="slider-label">
+            <span>Crop Margin</span>
+            <output id="marginVal">0%</output>
+          </div>
+          <input id="cropMargin" type="range" min="0" max="25" step="0.5" value="0" />
+        </label>
+      </section>
+
+      <!-- Palette Cleanup -->
+      <section class="control-group">
+        <div class="group-header">
+          <h3>Palette Cleanup</h3>
+          <label class="switch">
+            <input id="quantizeToggle" type="checkbox" />
+            <span class="switch-slider"></span>
+          </label>
+        </div>
+        <div id="quantizeControls" class="sub-controls disabled">
+          <label class="slider-field">
+            <div class="slider-label">
+              <span>Max Colors</span>
+              <output id="maxColorsVal">16</output>
+            </div>
+            <input id="maxColors" type="range" min="2" max="64" step="1" value="16" />
+          </label>
+        </div>
+      </section>
+
+      <!-- Background Removal -->
+      <section class="control-group">
+        <div class="group-header">
+          <h3>Remove Background</h3>
+          <label class="switch">
+            <input id="removeBgToggle" type="checkbox" />
+            <span class="switch-slider"></span>
+          </label>
+        </div>
+        <div id="bgControls" class="sub-controls disabled">
+          <div class="color-row">
+            <label class="color-picker-wrap">
+              <input id="bgColorPicker" type="color" value="#ffffff" />
+              <span id="bgColorHex">#FFFFFF</span>
+            </label>
+            <button id="autoBgBtn" class="btn-chip" type="button">Auto-Detect</button>
+          </div>
+
+          <label class="slider-field">
+            <div class="slider-label">
+              <span>Tolerance</span>
+              <output id="bgToleranceVal">28</output>
+            </div>
+            <input id="bgTolerance" type="range" min="0" max="120" step="1" value="28" />
+          </label>
+
+          <label class="checkbox-row">
+            <input id="bgContiguous" type="checkbox" checked />
+            <span>Contiguous (edges only)</span>
+          </label>
+        </div>
+      </section>
+
+      <!-- Export -->
+      <section class="control-group">
+        <h3>Export &amp; Edit</h3>
+        <div class="export-stack">
+          <button id="sendToEditorBtn" class="btn btn-secondary full-width" type="button" disabled>
+            Edit in Pixel Editor →
+          </button>
+          <button id="exportTrueBtn2" class="btn btn-primary full-width" type="button" disabled>
+            Download True 1:1 PNG
+          </button>
+          <div class="upscale-row">
+            <select id="upscaleFactor" class="select-input">
+              <option value="4">4× Upscaled</option>
+              <option value="8">8× Upscaled</option>
+              <option value="16" selected>16× Upscaled</option>
+              <option value="32">32× Upscaled</option>
+            </select>
+            <button id="exportUpscaledBtn" class="btn btn-secondary" type="button" disabled>
+              Download
+            </button>
+          </div>
+          <button id="copyBtn" class="btn btn-ghost full-width" type="button" disabled>
+            Copy 1:1 PNG to Clipboard
+          </button>
+        </div>
+      </section>
+    </aside>
+  </main>
+
+  <!-- Pixel Editor Workspace -->
+  <main id="pixelEditorWorkspace" class="workspace hidden" aria-label="Pixel editor workspace">
+    <section class="stage-area">
+      <div class="canvas-card editor-main-card">
+        <div class="card-header">
+          <div class="card-title">
+            <span>Pixel Editor</span>
+            <span id="peSizeBadge" class="badge badge-accent">16 × 16 px</span>
+            <span id="peCursorBadge" class="badge">x: —, y: —</span>
+          </div>
+          <div class="card-tools">
+            <div class="zoom-group" role="group" aria-label="Editor zoom">
+              <button id="peZoomOutBtn" class="btn-chip" type="button" title="Zoom out (-)">−</button>
+              <span id="peZoomLabel" class="zoom-label">Fit</span>
+              <button id="peZoomInBtn" class="btn-chip" type="button" title="Zoom in (+)">+</button>
+              <button id="peZoomFitBtn" class="btn-chip" type="button" title="Fit to view (0)">Fit</button>
+            </div>
+            <div class="bg-switcher" role="group" aria-label="Editor background">
+              <button class="pe-bg-dot bg-dot active" data-bg="checkerboard" title="Checkerboard" type="button"></button>
+              <button class="pe-bg-dot bg-dot bg-dark" data-bg="dark" title="Dark" type="button"></button>
+              <button class="pe-bg-dot bg-dot bg-light" data-bg="light" title="Light" type="button"></button>
+              <button class="pe-bg-dot bg-dot bg-magenta" data-bg="magenta" title="Magenta" type="button"></button>
+            </div>
+            <label class="toggle-chip">
+              <input id="peGridToggle" type="checkbox" checked />
+              <span>Grid</span>
+            </label>
+            <label class="toggle-chip" title="Toggle alternating darker tint on stitched sheets">
+              <input id="peSheetTintToggle" type="checkbox" checked />
+              <span>Sheet Tint</span>
+            </label>
+            <label class="toggle-chip" title="Toggle dashed border lines between stitched sheets">
+              <input id="peSheetEdgesToggle" type="checkbox" checked />
+              <span>Sheet Edges</span>
+            </label>
+            <button id="peUndoBtn" class="btn-chip" type="button" title="Undo (Ctrl/Cmd+Z)" disabled>Undo</button>
+            <button id="peRedoBtn" class="btn-chip" type="button" title="Redo (Ctrl/Cmd+Shift+Z)" disabled>Redo</button>
+          </div>
+        </div>
+        <div class="canvas-viewport checkerboard" id="peViewport">
+          <div class="pe-canvas-stage">
+            <div id="peEdgeButtons" class="pe-edge-buttons"></div>
+            <canvas id="peCanvas"></canvas>
+          </div>
+        </div>
+        <div class="card-footer source-footer">
+          <span><kbd>B</kbd> Pencil • <kbd>E</kbd> Eraser • <kbd>G</kbd> Fill • <kbd>I</kbd> Pick • <kbd>L</kbd> Line • <kbd>R</kbd> Rect • <kbd>O</kbd> Ellipse • <kbd>M</kbd> Select • Hold <kbd>Shift</kbd> to snap</span>
+        </div>
+      </div>
+    </section>
+
+    <aside class="controls-panel" aria-label="Pixel editor tools">
+      <section class="control-group">
+        <div class="group-header">
+          <h3>Sheets</h3>
+          <div class="sheet-header-actions">
+            <button id="peNewSheetBtn" class="btn-chip" type="button" title="Create a new blank sheet">+ New</button>
+            <label class="btn-chip" for="peUploadInput" title="Upload 1 PNG to stitch/add, or multiple PNGs to create multiple sheets">
+              Upload
+              <input id="peUploadInput" type="file" accept="image/*" multiple hidden />
+            </label>
+          </div>
+        </div>
+        <div id="peSheetList" class="sheet-list" role="list"></div>
+      </section>
+
+      <section class="control-group">
+        <h3>Expand Blank Space</h3>
+        <div class="expand-row">
+          <label class="field">
+            <span>Pixels</span>
+            <input id="peExpandAmount" type="number" min="1" max="256" value="16" />
+          </label>
+          <div class="expand-btns">
+            <button class="btn-chip pe-expand-btn" data-dir="left" type="button" title="Add blank pixels to left">+ Left</button>
+            <button class="btn-chip pe-expand-btn" data-dir="right" type="button" title="Add blank pixels to right">+ Right</button>
+            <button class="btn-chip pe-expand-btn" data-dir="top" type="button" title="Add blank pixels to top">+ Top</button>
+            <button class="btn-chip pe-expand-btn" data-dir="bottom" type="button" title="Add blank pixels to bottom">+ Bottom</button>
+          </div>
+        </div>
+      </section>
+
+      <section class="control-group">
+        <h3>Tools</h3>
+        <div class="tool-grid" role="group" aria-label="Drawing tools">
+          <button class="tool-btn active" data-tool="pencil" type="button">✏️ Pencil (B)</button>
+          <button class="tool-btn" data-tool="eraser" type="button">🧹 Eraser (E)</button>
+          <button class="tool-btn" data-tool="fill" type="button">🪣 Fill (G)</button>
+          <button class="tool-btn" data-tool="eyedropper" type="button">💉 Pick (I)</button>
+          <button class="tool-btn" data-tool="line" type="button">╱ Line (L)</button>
+          <button class="tool-btn" data-tool="rect" type="button">▢ Rect (R)</button>
+          <button class="tool-btn" data-tool="ellipse" type="button">◯ Ellipse (O)</button>
+          <button class="tool-btn" data-tool="select" type="button">⬚ Select (M)</button>
+          <button class="tool-btn tool-btn-wide" data-tool="sheet" type="button">🗂 Sheet Select / Rotate / Remove (S)</button>
+        </div>
+        <div id="peRegionActions" class="sel-actions hidden">
+          <button id="peRegRotBtn" class="btn-chip" type="button" title="Rotate this sheet instance 90° (original stays unchanged)">Rot 90°</button>
+          <button id="peRegFlipHBtn" class="btn-chip" type="button" title="Flip this sheet instance horizontally">Flip H</button>
+          <button id="peRegFlipVBtn" class="btn-chip" type="button" title="Flip this sheet instance vertically">Flip V</button>
+          <button id="peRegRemoveBtn" class="btn-chip" type="button" title="Remove this sheet instance from the canvas">Remove</button>
+        </div>
+        <div id="peShapeOptions" class="hidden">
+          <label class="checkbox-row">
+            <input id="peShapeFilled" type="checkbox" />
+            <span>Fill Shape</span>
+          </label>
+        </div>
+        <div id="peSelActions" class="sel-actions hidden">
+          <button id="peSelCopyBtn" class="btn-chip" type="button" title="Copy selection (Ctrl/Cmd+C)">Copy</button>
+          <button id="peSelPasteBtn" class="btn-chip" type="button" title="Paste selection (Ctrl/Cmd+V)">Paste</button>
+          <button id="peSelFlipHBtn" class="btn-chip" type="button" title="Flip selection horizontally">Flip H</button>
+          <button id="peSelFlipVBtn" class="btn-chip" type="button" title="Flip selection vertically">Flip V</button>
+          <button id="peSelRotateBtn" class="btn-chip" type="button" title="Rotate selection 90° clockwise">Rot 90°</button>
+          <button id="peSelDeleteBtn" class="btn-chip" type="button" title="Delete selected pixels">Delete</button>
+        </div>
+        <label class="checkbox-row">
+          <input id="peMirrorX" type="checkbox" />
+          <span>Mirror Horizontally</span>
+        </label>
+      </section>
+
+      <section class="control-group">
+        <h3>Color</h3>
+        <div class="color-row">
+          <label class="color-picker-wrap">
+            <input id="peColorPicker" type="color" value="#ef4444" />
+            <span id="peColorHex">#EF4444</span>
+          </label>
+          <button id="peClearBtn" class="btn-chip" type="button" title="Clear all pixels">Clear</button>
+        </div>
+        <div class="help-text">Sprite Palette (click to pick)</div>
+        <div id="pePalette" class="palette-strip"></div>
+      </section>
+
+      <section class="control-group">
+        <h3>Export Edited Sprite</h3>
+        <div class="export-stack">
+          <button id="peExportTrueBtn" class="btn btn-primary full-width" type="button">
+            Download True 1:1 PNG
+          </button>
+          <div class="upscale-row">
+            <select id="peUpscaleFactor" class="select-input">
+              <option value="4">4× Upscaled</option>
+              <option value="8">8× Upscaled</option>
+              <option value="16" selected>16× Upscaled</option>
+              <option value="32">32× Upscaled</option>
+            </select>
+            <button id="peExportUpscaledBtn" class="btn btn-secondary" type="button">
+              Download
+            </button>
+          </div>
+          <button id="peCopyBtn" class="btn btn-ghost full-width" type="button">
+            Copy 1:1 PNG to Clipboard
+          </button>
+        </div>
+      </section>
+    </aside>
+  </main>
+
+  <dialog id="stitchDialog" class="modal-dialog">
+    <form method="dialog" class="modal-card">
+      <h3>How should this image be added?</h3>
+      <p id="stitchDialogInfo" class="help-text">Choose whether to open as a new sheet or stitch onto the current sheet.</p>
+      <div class="stitch-options">
+        <button class="btn btn-primary" value="new" type="submit">New Sheet</button>
+        <button class="btn btn-secondary" value="replace" type="submit">Replace Current</button>
+        <button class="btn btn-secondary" value="left" type="submit">⬅ Stitch Left</button>
+        <button class="btn btn-secondary" value="right" type="submit">Stitch Right ➡</button>
+        <button class="btn btn-secondary" value="top" type="submit">⬆ Stitch Top</button>
+        <button class="btn btn-secondary" value="bottom" type="submit">⬇ Stitch Bottom</button>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-ghost" value="cancel" type="submit">Cancel</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="newSheetDialog" class="modal-dialog">
+    <form method="dialog" class="modal-card">
+      <h3>New Blank Sheet</h3>
+      <div class="dim-row">
+        <label class="field">
+          <span>Width</span>
+          <input id="newSheetW" type="number" min="2" max="256" value="16" />
+        </label>
+        <span style="padding-bottom:8px;color:var(--text-muted)">×</span>
+        <label class="field">
+          <span>Height</span>
+          <input id="newSheetH" type="number" min="2" max="256" value="16" />
+        </label>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-ghost" value="cancel" type="submit">Cancel</button>
+        <button class="btn btn-primary" value="create" type="submit">Create Sheet</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="attachPickerDialog" class="modal-dialog">
+    <form method="dialog" class="modal-card">
+      <h3 id="attachPickerTitle">Attach Sheet to Edge</h3>
+      <p class="help-text">Choose an existing sheet to attach, or add blank space:</p>
+      <div id="attachPickerList" class="attach-picker-list"></div>
+      <div class="modal-footer">
+        <button class="btn btn-secondary" value="blank" type="submit">+ Blank Space</button>
+        <button class="btn btn-ghost" value="cancel" type="submit">Cancel</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <script src="app.js"></script>
+</body>
+</html>
