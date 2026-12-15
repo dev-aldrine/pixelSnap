@@ -1331,6 +1331,38 @@
       const actions = document.createElement('div');
       actions.className = 'sheet-item-actions';
 
+      const upBtn = document.createElement('button');
+      upBtn.type = 'button';
+      upBtn.className = 'sheet-icon-btn';
+      upBtn.title = 'Move layer up';
+      upBtn.textContent = '↑';
+      upBtn.disabled = i === peLayers.length - 1;
+      upBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (i >= peLayers.length - 1) return;
+        syncActiveLayerFromBuffer();
+        [peLayers[i], peLayers[i + 1]] = [peLayers[i + 1], peLayers[i]];
+        saveActiveSheetState();
+        renderPixelEditor();
+        renderLayerList();
+      });
+
+      const downBtn = document.createElement('button');
+      downBtn.type = 'button';
+      downBtn.className = 'sheet-icon-btn';
+      downBtn.title = 'Move layer down';
+      downBtn.textContent = '↓';
+      downBtn.disabled = i === 0;
+      downBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (i <= 0) return;
+        syncActiveLayerFromBuffer();
+        [peLayers[i], peLayers[i - 1]] = [peLayers[i - 1], peLayers[i]];
+        saveActiveSheetState();
+        renderPixelEditor();
+        renderLayerList();
+      });
+
       const visBtn = document.createElement('button');
       visBtn.type = 'button';
       visBtn.className = `sheet-icon-btn${layer.visible ? '' : ' muted'}`;
@@ -1364,6 +1396,8 @@
         }
       });
 
+      actions.appendChild(upBtn);
+      actions.appendChild(downBtn);
       actions.appendChild(visBtn);
       actions.appendChild(delBtn);
       item.appendChild(info);
