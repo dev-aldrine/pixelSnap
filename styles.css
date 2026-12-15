@@ -150,16 +150,17 @@ body {
 }
 
 #peViewport {
-  overflow: auto;
-  align-items: safe center;
-  justify-content: safe center;
-  padding: 64px;
+  overflow: hidden;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
 }
 
 .pe-canvas-stage {
   position: relative;
   display: inline-flex;
   flex-shrink: 0;
+  will-change: transform;
 }
 
 .edge-plus {

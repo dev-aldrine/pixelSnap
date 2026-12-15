@@ -74,6 +74,7 @@
   const peCanvas = document.getElementById('peCanvas');
   const peCtx = peCanvas.getContext('2d');
   const peViewport = document.getElementById('peViewport');
+  const peCanvasStage = peCanvas.parentElement;
   const peSizeBadge = document.getElementById('peSizeBadge');
   const peCursorBadge = document.getElementById('peCursorBadge');
   const peGridToggle = document.getElementById('peGridToggle');
@@ -1252,58 +1253,43 @@
   let peSelStartRect = null;
   let peScale = 16;
   let peManualZoom = null; // null = Fit, otherwise integer pixel scale (2..48)
+  let pePanX = 0;
+  let pePanY = 0;
   let peSpaceDown = false;
   let peIsPanning = false;
   let pePanStartX = 0;
   let pePanStartY = 0;
-  let pePanScrollLeft = 0;
-  let pePanScrollTop = 0;
-  let peMouseClientX = null;
-  let peMouseClientY = null;
+  let pePanOriginX = 0;
+  let pePanOriginY = 0;
+
+  function applyPePan() {
+    if (peCanvasStage) {
+      peCanvasStage.style.transform = `translate(${pePanX}px, ${pePanY}px)`;
+    }
+  }
 
   function computePeFitScale() {
-    const vw = Math.max(200, (peViewport.clientWidth || 520) - 40);
-    const vh = Math.max(200, (peViewport.clientHeight || 460) - 40);
+    const vw = Math.max(200, (peViewport.clientWidth || 520) - 96);
+    const vh = Math.max(200, (peViewport.clientHeight || 460) - 96);
     return Math.max(2, Math.min(32, Math.floor(Math.min(vw / peWidth, vh / peHeight))));
   }
 
-  function setPeZoom(newScale, anchorClientX = null, anchorClientY = null) {
-    const oldScale = peScale;
-    const targetScale = newScale === null ? null : Math.max(2, Math.min(48, Math.round(newScale)));
-
-    // Record exact canvas pixel coordinate under the cursor before resizing
-    let anchorPxX = null;
-    let anchorPxY = null;
-    let viewRelX = 0;
-    let viewRelY = 0;
-    const vpRect = peViewport.getBoundingClientRect();
-
-    if (targetScale !== null && anchorClientX !== null && anchorClientY !== null) {
-      const cRect = peCanvas.getBoundingClientRect();
-      if (cRect.width > 0 && cRect.height > 0) {
-        anchorPxX = (anchorClientX - cRect.left) / oldScale;
-        anchorPxY = (anchorClientY - cRect.top) / oldScale;
-        viewRelX = anchorClientX - vpRect.left;
-        viewRelY = anchorClientY - vpRect.top;
-      }
+  function setPeZoom(newScale) {
+    if (newScale === null) {
+      peManualZoom = null;
+      pePanX = 0;
+      pePanY = 0;
+      applyPePan();
+    } else {
+      peManualZoom = Math.max(2, Math.min(48, Math.round(newScale)));
     }
-
-    peManualZoom = targetScale;
     renderPixelEditor();
-
-    // Re-position scroll so the exact same pixel stays under the cursor!
-    if (anchorPxX !== null && anchorPxY !== null) {
-      const newCanvasX = peCanvas.offsetLeft + anchorPxX * peScale;
-      const newCanvasY = peCanvas.offsetTop + anchorPxY * peScale;
-      peViewport.scrollLeft = Math.round(newCanvasX - viewRelX);
-      peViewport.scrollTop = Math.round(newCanvasY - viewRelY);
-    }
   }
 
-  function stepPeZoom(delta, anchorClientX = peMouseClientX, anchorClientY = peMouseClientY) {
+  function stepPeZoom(delta) {
     const current = peManualZoom ?? computePeFitScale();
     const step = current >= 16 ? 4 : current >= 8 ? 2 : 1;
-    setPeZoom(current + delta * step, anchorClientX, anchorClientY);
+    setPeZoom(current + delta * step);
   }
 
   // Shape / Line preview state
@@ -2239,12 +2225,14 @@
     peCtx.imageSmoothingEnabled = false;
     peCtx.clearRect(0, 0, peCanvas.width, peCanvas.height);
 
-    // Draw alternating background tint per stitched/expanded sheet region
-    // so you can clearly see each sheet's scope (Sheet 1 = clean, Sheet 2 = darker, etc.)
+    // Draw true 2D checkerboard background tint per stitched/expanded sheet region
+    // so adjacent sheets (horizontally or vertically) always alternate light/dark!
     if (peRegions.length > 1 && peSheetTintToggle.checked) {
       peCtx.save();
-      peRegions.forEach((reg, idx) => {
-        if (idx % 2 === 1) {
+      peRegions.forEach((reg) => {
+        const col = Math.round(reg.x / Math.max(1, reg.w));
+        const row = Math.round(reg.y / Math.max(1, reg.h));
+        if ((col + row) % 2 === 1) {
           peCtx.fillStyle = 'rgba(0, 0, 0, 0.28)';
           peCtx.fillRect(reg.x * scale, reg.y * scale, reg.w * scale, reg.h * scale);
         }
@@ -2763,23 +2751,40 @@
     pendingEdgeRegion = null;
   });
 
-  peCanvas.addEventListener('contextmenu', (e) => e.preventDefault());
+  peViewport.addEventListener('contextmenu', (e) => e.preventDefault());
 
-  peCanvas.addEventListener('pointerdown', (e) => {
+  // Right-click, Middle-click, or Space+Drag anywhere in the editor viewport to pan the canvas
+  peViewport.addEventListener('pointerdown', (e) => {
     if (!peImageData) return;
-
-    // Middle-click or Space+Drag to pan
-    if (e.button === 1 || peSpaceDown) {
+    if (e.button === 2 || e.button === 1 || peSpaceDown) {
       e.preventDefault();
       peIsPanning = true;
       pePanStartX = e.clientX;
       pePanStartY = e.clientY;
-      pePanScrollLeft = peViewport.scrollLeft;
-      pePanScrollTop = peViewport.scrollTop;
-      peCanvas.style.cursor = 'grabbing';
-      peCanvas.setPointerCapture(e.pointerId);
-      return;
+      pePanOriginX = pePanX;
+      pePanOriginY = pePanY;
+      peViewport.style.cursor = 'grabbing';
+      peViewport.setPointerCapture(e.pointerId);
     }
+  });
+
+  peViewport.addEventListener('pointermove', (e) => {
+    if (!peIsPanning) return;
+    pePanX = pePanOriginX + (e.clientX - pePanStartX);
+    pePanY = pePanOriginY + (e.clientY - pePanStartY);
+    applyPePan();
+  });
+
+  peViewport.addEventListener('pointerup', () => {
+    if (!peIsPanning) return;
+    peIsPanning = false;
+    peViewport.style.cursor = '';
+  });
+
+  peCanvas.addEventListener('pointerdown', (e) => {
+    if (!peImageData) return;
+    // Right-click, middle-click, and Space+Drag are handled by peViewport for panning
+    if (e.button === 2 || e.button === 1 || peSpaceDown) return;
 
     const rect = peCanvas.getBoundingClientRect();
     const cx = ((e.clientX - rect.left) / rect.width) * peCanvas.width;
@@ -2832,12 +2837,7 @@
   });
 
   peCanvas.addEventListener('pointermove', (e) => {
-    if (!peImageData) return;
-    if (peIsPanning) {
-      peViewport.scrollLeft = pePanScrollLeft - (e.clientX - pePanStartX);
-      peViewport.scrollTop = pePanScrollTop - (e.clientY - pePanStartY);
-      return;
-    }
+    if (!peImageData || peIsPanning) return;
     const rect = peCanvas.getBoundingClientRect();
     const cx = ((e.clientX - rect.left) / rect.width) * peCanvas.width;
     const cy = ((e.clientY - rect.top) / rect.height) * peCanvas.height;
@@ -2992,17 +2992,10 @@
   peZoomOutBtn.addEventListener('click', () => stepPeZoom(-1));
   peZoomFitBtn.addEventListener('click', () => setPeZoom(null));
 
-  peViewport.addEventListener('pointermove', (e) => {
-    peMouseClientX = e.clientX;
-    peMouseClientY = e.clientY;
-  });
-
   peViewport.addEventListener('wheel', (e) => {
     if (!peInitialized) return;
-    if (e.ctrlKey || e.metaKey || !e.shiftKey) {
-      e.preventDefault();
-      stepPeZoom(e.deltaY < 0 ? 1 : -1, e.clientX, e.clientY);
-    }
+    e.preventDefault();
+    stepPeZoom(e.deltaY < 0 ? 1 : -1);
   }, { passive: false });
 
   peUndoBtn.addEventListener('click', peUndo);
