@@ -2059,24 +2059,32 @@
     saveActiveSheetState();
     const src = peSheets.find((s) => s.id === id);
     if (!src) return;
-    if (!src.linkGroupId) {
-      src.linkGroupId = `link-${peLinkGroupCounter++}`;
-    }
     const newId = `sheet-${Date.now()}-${peSheetCounter++}`;
+    const clonedLayers =
+      Array.isArray(src.layers) && src.layers.length > 0
+        ? src.layers.map((l) => ({
+            ...l,
+            id: `layer-${Date.now()}-${peLayerCounter++}`,
+            data: new Uint8ClampedArray(l.data),
+          }))
+        : null;
+    const initRegions = [{ x: 0, y: 0, w: src.width, h: src.height }];
     const copy = {
       id: newId,
-      name: `${src.name} (Linked)`,
-      linkGroupId: src.linkGroupId,
+      name: `${src.name} Copy`,
+      linkGroupId: null,
       width: src.width,
       height: src.height,
       data: new Uint8ClampedArray(src.data),
-      regions: src.regions.map((r) => ({ ...r })),
-      history: src.history,
-      historyIdx: src.historyIdx,
+      layers: clonedLayers,
+      activeLayerId: clonedLayers ? clonedLayers[clonedLayers.length - 1].id : null,
+      regions: initRegions,
+      history: [{ width: src.width, height: src.height, data: new Uint8ClampedArray(src.data), regions: initRegions }],
+      historyIdx: 0,
     };
     peSheets.push(copy);
     activateSheet(newId);
-    showToast(`Duplicated linked sheet "${src.name}" — edits sync automatically!`);
+    showToast(`Duplicated "${src.name}"`);
   }
 
   function createBlankSheet(w, h, name) {
@@ -2170,7 +2178,7 @@
       const dupBtn = document.createElement('button');
       dupBtn.type = 'button';
       dupBtn.className = 'sheet-icon-btn';
-      dupBtn.title = 'Duplicate as linked sheet (edits reflect on both)';
+      dupBtn.title = 'Duplicate sheet';
       dupBtn.textContent = '⧉';
       dupBtn.addEventListener('click', (e) => {
         e.stopPropagation();
