@@ -97,6 +97,34 @@ body {
   flex-wrap: wrap;
 }
 
+.project-name-input {
+  width: 130px;
+  padding: 6px 9px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+
+.project-name-input:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.inline-rename-input {
+  width: 100%;
+  padding: 1px 4px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--accent);
+  border-radius: 3px;
+  outline: none;
+}
+
 /* Mode Tabs */
 .mode-tabs {
   display: flex;

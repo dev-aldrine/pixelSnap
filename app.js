@@ -1,6 +1,7 @@
 (() => {
   // DOM Elements
   const fileInput = document.getElementById('fileInput');
+  const projectNameInput = document.getElementById('projectNameInput');
   const saveProjectBtn = document.getElementById('saveProjectBtn');
   const loadProjectInput = document.getElementById('loadProjectInput');
   const dropzone = document.getElementById('dropzone');
@@ -1310,6 +1311,32 @@
     peCompositeCtx.drawImage(comp, 0, 0);
   }
 
+  function startInlineRename(nameEl, currentName, onCommit) {
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.className = 'inline-rename-input';
+    input.value = currentName;
+    nameEl.replaceWith(input);
+    input.focus();
+    input.select();
+
+    let finished = false;
+    const finish = (save) => {
+      if (finished) return;
+      finished = true;
+      const trimmed = input.value.trim();
+      onCommit(save && trimmed ? trimmed : currentName);
+    };
+
+    input.addEventListener('click', (e) => e.stopPropagation());
+    input.addEventListener('dblclick', (e) => e.stopPropagation());
+    input.addEventListener('blur', () => finish(true));
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); finish(true); }
+      else if (e.key === 'Escape') { e.preventDefault(); finish(false); }
+    });
+  }
+
   function renderLayerList() {
     peLayerList.innerHTML = '';
     const activeLayer = peLayers.find((l) => l.id === peActiveLayerId);
@@ -1332,6 +1359,15 @@
       const nameEl = document.createElement('span');
       nameEl.className = 'sheet-item-name';
       nameEl.textContent = layer.name;
+      nameEl.title = 'Double-click to rename layer';
+      nameEl.addEventListener('dblclick', (e) => {
+        e.stopPropagation();
+        startInlineRename(nameEl, layer.name, (newName) => {
+          layer.name = newName;
+          saveActiveSheetState();
+          renderLayerList();
+        });
+      });
       const metaEl = document.createElement('span');
       metaEl.className = 'sheet-item-dims';
       metaEl.textContent = `${Math.round(layer.opacity * 100)}%${layer.visible ? '' : ' (hidden)'}`;
@@ -2093,6 +2129,14 @@
       const nameEl = document.createElement('span');
       nameEl.className = 'sheet-item-name';
       nameEl.textContent = sheet.linkGroupId ? `🔗 ${sheet.name}` : sheet.name;
+      nameEl.title = 'Double-click to rename sheet';
+      nameEl.addEventListener('dblclick', (e) => {
+        e.stopPropagation();
+        startInlineRename(nameEl, sheet.name, (newName) => {
+          sheet.name = newName;
+          renderSheetList();
+        });
+      });
       const dimsEl = document.createElement('span');
       dimsEl.className = 'sheet-item-dims';
       dimsEl.textContent = `${sheet.width} × ${sheet.height} px`;
@@ -3656,11 +3700,13 @@
       },
     };
 
+    const rawName = (projectNameInput.value || sourceFileName || 'project').trim();
+    const safeName = rawName.replace(/[^a-z0-9-_]+/gi, '-') || 'project';
     const blob = new Blob([JSON.stringify(project, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = `${sourceFileName || 'project'}.psnap`;
+    link.download = `${safeName}.psnap`;
     link.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
     showToast(`Saved ${link.download}`);
@@ -3674,6 +3720,7 @@
         showToast('Invalid .psnap project file.');
         return;
       }
+      projectNameInput.value = file.name.replace(/\.psnap$/i, '') || 'project';
 
       // Restore Converter state
       const conv = project.converter || {};
